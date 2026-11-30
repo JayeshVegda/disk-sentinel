@@ -7,6 +7,8 @@
 
 **Disk Sentinel** is a fast, strictly **read-only**, local-only storage analytics dashboard built for **Arch Linux + Btrfs** workstations. It reconciles `df` and `btrfs filesystem usage` against per-subvolume scans—explaining the exact `df` vs `du` gap without double-counting Btrfs subvolumes or ever exposing delete/move endpoints.
 
+![Disk Sentinel Dashboard](assets/dashboard.png)
+
 ---
 
 ## Why Disk Sentinel?
