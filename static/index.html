@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Disk Sentinel — Arch Btrfs Storage Dashboard</title>
+<style>
+  :root {
+    --bg: #0b0e14;
+    --panel: #131822;
+    --panel-2: #1a2130;
+    --border: #263044;
+    --text: #e6edf7;
+    --muted: #8b9bb4;
+    --accent: #38bdf8;
+    --good: #22c55e;
+    --warn: #f59e0b;
+    --crit: #ef4444;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    line-height: 1.45;
+  }
+  .wrap { max-width: 1320px; margin: 0 auto; padding: 20px; }
+  header {
+    display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+    justify-content: space-between; margin-bottom: 18px;
+    padding-bottom: 14px; border-bottom: 1px solid var(--border);
+  }
+  .title-row { display: flex; align-items: center; gap: 10px; }
+  h1 { margin: 0; font-size: 1.35rem; font-weight: 700; letter-spacing: -0.02em; }
+  .pill {
+    font-size: 0.72rem; padding: 3px 8px; border-radius: 999px;
+    background: var(--panel-2); border: 1px solid var(--border); color: var(--muted);
+    font-family: var(--mono);
+  }
+  .controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  button {
+    background: var(--accent); color: #06121e; border: 0; border-radius: 8px;
+    padding: 8px 14px; font-weight: 600; cursor: pointer; font-size: 0.85rem;
+  }
+  button:disabled { opacity: 0.55; cursor: not-allowed; }
+  button.secondary {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+  }
+  .progress-wrap {
+    display: none; align-items: center; gap: 10px;
+    background: var(--panel); border: 1px solid var(--border);
+    padding: 8px 12px; border-radius: 8px; margin-bottom: 16px;
+  }
+  .progress-wrap.active { display: flex; }
+  .bar-bg { flex: 1; height: 8px; background: var(--panel-2); border-radius: 99px; overflow: hidden; }
+  .bar-fill { height: 100%; background: var(--accent); width: 0%; transition: width 0.25s ease; }
+
+  .alerts { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+  .alert {
+    padding: 10px 14px; border-radius: 8px; border: 1px solid;
+    font-size: 0.88rem;
+  }
+  .alert.critical { background: rgba(239,68,68,0.12); border-color: rgba(239,68,68,0.45); color: #fecaca; }
+  .alert.warning { background: rgba(245,158,11,0.12); border-color: rgba(245,158,11,0.45); color: #fde68a; }
+
+  .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 14px; margin-bottom: 16px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 14px 16px;
+  }
+  .card h2 {
+    margin: 0 0 10px 0; font-size: 0.95rem; font-weight: 600; color: var(--text);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .kpi-label { font-size: 0.78rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .kpi-val { font-size: 1.55rem; font-weight: 700; margin: 4px 0; font-family: var(--mono); }
+  .kpi-sub { font-size: 0.8rem; color: var(--muted); }
+
+  /* Treemap */
+  .breadcrumb { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; font-size: 0.8rem; }
+  .breadcrumb span { cursor: pointer; color: var(--accent); }
+  .breadcrumb span:last-child { color: var(--text); cursor: default; }
+  #treemap {
+    position: relative; width: 100%; height: 320px; background: var(--panel-2);
+    border-radius: 8px; overflow: hidden; border: 1px solid var(--border);
+  }
+  .tm-node {
+    position: absolute; border: 1px solid rgba(11,14,20,0.7); padding: 6px;
+    overflow: hidden; cursor: pointer; transition: filter 0.12s;
+    display: flex; flex-direction: column; justify-content: flex-start;
+  }
+  .tm-node:hover { filter: brightness(1.15); }
+  .tm-name { font-size: 0.76rem; font-weight: 600; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,0.7); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tm-sz { font-size: 0.7rem; color: rgba(255,255,255,0.88); font-family: var(--mono); }
+
+  /* Categories */
+  .cat-row { margin-bottom: 9px; }
+  .cat-head { display: flex; justify-content: space-between; font-size: 0.82rem; margin-bottom: 3px; }
+  .cat-bar { height: 7px; background: var(--panel-2); border-radius: 99px; overflow: hidden; }
+  .cat-fill { height: 100%; border-radius: 99px; }
+
+  /* Tables & Inputs */
+  .toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+  input, select {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 6px 10px; font-size: 0.84rem;
+  }
+  input { flex: 1; min-width: 180px; }
+  .table-wrap { max-height: 360px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+  th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--border); }
+  th { background: var(--panel-2); position: sticky; top: 0; color: var(--muted); font-weight: 600; }
+  td.mono { font-family: var(--mono); white-space: nowrap; }
+  td.path { font-family: var(--mono); word-break: break-all; }
+
+  /* Badges */
+  .badge {
+    display: inline-block; font-size: 0.72rem; padding: 2px 7px; border-radius: 999px;
+    font-weight: 600; white-space: nowrap;
+  }
+  .b-safe { background: rgba(34,197,94,0.16); color: #86efac; }
+  .b-review { background: rgba(245,158,11,0.16); color: #fcd34d; }
+  .b-dont { background: rgba(239,68,68,0.16); color: #fca5a5; }
+  .b-conf { background: rgba(56,189,248,0.16); color: #7dd3fc; }
+
+  .insight-item {
+    padding: 10px; background: var(--panel-2); border: 1px solid var(--border);
+    border-radius: 8px; margin-bottom: 8px;
+  }
+  .insight-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
+  .cmd {
+    font-family: var(--mono); font-size: 0.76rem; background: #090c11;
+    padding: 4px 8px; border-radius: 5px; border: 1px solid var(--border);
+    display: inline-block; margin-top: 4px; color: #cbd5e1;
+  }
+  svg.chart { width: 100%; height: 170px; background: var(--panel-2); border-radius: 8px; border: 1px solid var(--border); }
+  footer { margin-top: 18px; font-size: 0.78rem; color: var(--muted); border-top: 1px solid var(--border); padding-top: 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="title-row">
+      <h1>Disk Sentinel</h1>
+      <span class="pill">127.0.0.1 • Read-Only</span>
+      <span class="pill" id="last-scan">No scan yet</span>
+    </div>
+    <div class="controls">
+      <button id="scan-btn">Scan Now</button>
+    </div>
+  </header>
+
+  <div class="progress-wrap" id="progress-wrap">
+    <span id="progress-msg" style="font-size:0.84rem;min-width:220px;">Scanning...</span>
+    <div class="bar-bg"><div class="bar-fill" id="progress-bar"></div></div>
+    <span id="progress-pct" class="pill">0%</span>
+  </div>
+
+  <div class="alerts" id="alerts"></div>
+
+  <div class="grid-4" id="kpis">
+    <div class="card"><div class="kpi-label">Root Used (df)</div><div class="kpi-val" id="kpi-used">—</div><div class="kpi-sub" id="kpi-total">—</div></div>
+    <div class="card"><div class="kpi-label">Available Space</div><div class="kpi-val" id="kpi-avail">—</div><div class="kpi-sub" id="kpi-btrfs">—</div></div>
+    <div class="card"><div class="kpi-label">df vs du Gap</div><div class="kpi-val" id="kpi-gap">—</div><div class="kpi-sub" id="kpi-du">—</div></div>
+    <div class="card"><div class="kpi-label">Days Until Full</div><div class="kpi-val" id="kpi-days">—</div><div class="kpi-sub" id="kpi-rate">—</div></div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <h2>Interactive Treemap <span class="pill">Click folder to drill down</span></h2>
+      <div class="breadcrumb" id="tm-crumb"></div>
+      <div id="treemap"></div>
+    </div>
+    <div class="card">
+      <h2>Categories</h2>
+      <div id="categories"></div>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <h2>Growth History <span class="pill" id="hist-count">0 scans</span></h2>
+      <svg class="chart" id="history-chart" viewBox="0 0 600 170" preserveAspectRatio="none"></svg>
+      <div class="kpi-sub" style="margin-top:8px;">Optional scheduled scans: copy <code>systemd/disk-sentinel-scan.{service,timer}</code> to <code>~/.config/systemd/user/</code>.</div>
+    </div>
+    <div class="card">
+      <h2>Scan Comparison</h2>
+      <div class="toolbar">
+        <select id="cmp-a"></select>
+        <span style="align-self:center;color:var(--muted);">→</span>
+        <select id="cmp-b"></select>
+        <button class="secondary" id="cmp-btn">Compare</button>
+      </div>
+      <div id="cmp-result" class="kpi-sub">Run at least 2 scans to compare changes.</div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:16px;">
+    <h2>Searchable Largest Items</h2>
+    <div class="toolbar">
+      <input type="text" id="search-q" placeholder="Filter by path (e.g. vicinae, cuda, node_modules, .cache)..." />
+      <select id="search-cat"><option value="">All Categories</option></select>
+      <select id="search-type">
+        <option value="">All Types</option>
+        <option value="dir">Directories</option>
+        <option value="file">Files (&ge;100 MiB)</option>
+      </select>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Size</th><th>Type</th><th>Category</th><th>Path</th></tr></thead>
+        <tbody id="items-body"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <h2>Reasons for Growth</h2>
+      <div id="reasons"></div>
+    </div>
+    <div class="card">
+      <h2>Cleanup Advice (Manual Only)</h2>
+      <div id="advice"></div>
+    </div>
+  </div>
+
+  <footer id="footer-notes"></footer>
+</div>
+
+<script>
+const COLORS = ["#0284c7","#2563eb","#7c3aed","#db2777","#ea580c","#d97706","#059669","#0d9488","#4f46e5"];
+let dashData = null;
+let tmStack = [];
+let pollTimer = null;
+
+function fmtBytes(b) {
+  if (b == null) return "—";
+  const sign = b < 0 ? "-" : "";
+  b = Math.abs(b);
+  const units = ["B","KiB","MiB","GiB","TiB"];
+  let i = 0;
+  while (b >= 1024 && i < units.length - 1) { b /= 1024; i++; }
+  return sign + (i >= 2 ? b.toFixed(2) : b.toFixed(0)) + " " + units[i];
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+async function loadDashboard() {
+  const res = await fetch("/api/dashboard");
+  dashData = await res.json();
+  render();
+  if (dashData.scan_state && dashData.scan_state.running) startPolling();
+}
+
+function render() {
+  const d = dashData;
+  if (!d || !d.latest) {
+    document.getElementById("last-scan").textContent = "No scan yet — click Scan Now";
+    return;
+  }
+  const L = d.latest;
+  const fs = L.filesystem;
+  document.getElementById("last-scan").textContent =
+    "Last scan: " + new Date(L.scanned_at).toLocaleString() + ` (${L.duration_sec}s)`;
+
+  document.getElementById("kpi-used").textContent = `${fmtBytes(fs.df_used)} (${fs.used_pct}%)`;
+  document.getElementById("kpi-total").textContent = `of ${fmtBytes(fs.df_total)} (${fs.fstype})`;
+  document.getElementById("kpi-avail").textContent = fmtBytes(fs.df_avail);
+  document.getElementById("kpi-btrfs").textContent =
+    fs.fstype === "btrfs"
+      ? `Btrfs Data ${fmtBytes(fs.btrfs_data_used)} • Meta DUP ${fmtBytes(fs.btrfs_meta_used)}`
+      : fs.device;
+
+  document.getElementById("kpi-gap").textContent = fmtBytes(fs.unmeasured_gap);
+  document.getElementById("kpi-du").textContent =
+    `Measured du: ${fmtBytes(fs.du_measured)} (gap = metadata + root-only /.snapshots)`;
+
+  const fc = d.forecast || {};
+  document.getElementById("kpi-days").textContent =
+    fc.days_until_full != null ? `~${fc.days_until_full}d` : "N/A";
+  document.getElementById("kpi-rate").textContent = fc.status || "";
+
+  // Alerts
+  document.getElementById("alerts").innerHTML = (d.alerts || [])
+    .map(a => `<div class="alert ${esc(a.level)}"><strong>${esc(a.title)}</strong> — ${esc(a.detail)}</div>`)
+    .join("");
+
+  // Treemap
+  if (!tmStack.length || tmStack[0].path !== L.treemap.path) {
+    tmStack = [L.treemap];
+  }
+  renderTreemap();
+
+  // Categories
+  const maxCat = Math.max(...L.categories.map(c => c.size_bytes), 1);
+  document.getElementById("categories").innerHTML = L.categories.map((c, idx) => {
+    const pct = ((c.size_bytes / fs.df_used) * 100).toFixed(1);
+    const w = ((c.size_bytes / maxCat) * 100).toFixed(1);
+    const col = COLORS[idx % COLORS.length];
+    return `<div class="cat-row">
+      <div class="cat-head"><span>${esc(c.name)}</span><span class="mono">${fmtBytes(c.size_bytes)} (${pct}%)</span></div>
+      <div class="cat-bar"><div class="cat-fill" style="width:${w}%;background:${col}"></div></div>
+    </div>`;
+  }).join("");
+
+  // Search filters
+  const catSel = document.getElementById("search-cat");
+  const curCat = catSel.value;
+  const cats = [...new Set(L.largest_items.map(i => i.category))].sort();
+  catSel.innerHTML = `<option value="">All Categories</option>` +
+    cats.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
+  catSel.value = curCat;
+  renderItems();
+
+  // Reasons & Advice
+  document.getElementById("reasons").innerHTML = (L.reasons || []).map(r => `
+    <div class="insight-item">
+      <div class="insight-top"><strong>${esc(r.title)}</strong><span class="badge b-conf">${esc(r.confidence)}</span></div>
+      <div class="kpi-sub">${fmtBytes(r.size_bytes)} — ${esc(r.evidence)}</div>
+    </div>`).join("");
+
+  document.getElementById("advice").innerHTML = (L.advice || []).map(a => {
+    const cls = a.safety === "Safe to clean" ? "b-safe" : (a.safety === "Review first" ? "b-review" : "b-dont");
+    const sav = a.savings_bytes ? ` • Est. savings: ${fmtBytes(a.savings_bytes)}` : "";
+    return `<div class="insight-item">
+      <div class="insight-top"><strong>${esc(a.title)}</strong><span class="badge ${cls}">${esc(a.safety)}</span></div>
+      <div class="kpi-sub">${esc(a.risk)}${sav}</div>
+      <div class="cmd">${esc(a.command)}</div>
+    </div>`;
+  }).join("");
+
+  // History chart & compare dropdowns
+  renderHistory(d.history || [], d.max_history || 90);
+
+  // Limitations
+  const unm = (L.unmeasured_paths || []).slice(0, 8).join(", ");
+  document.getElementById("footer-notes").innerHTML =
+    `<strong>Transparency & Limitations:</strong> ` +
+    (L.limitations || []).map(esc).join(" | ") +
+    (unm ? `<br><strong>Unmeasured permission-denied paths (${L.unmeasured_paths.length}):</strong> <code>${esc(unm)}</code>` : "");
+}
+
+function renderTreemap() {
+  const node = tmStack[tmStack.length - 1];
+  const crumb = document.getElementById("tm-crumb");
+  crumb.innerHTML = tmStack.map((n, i) => `<span data-idx="${i}">${esc(n.name)}</span>`).join(" / ");
+  crumb.querySelectorAll("span").forEach(el => {
+    const idx = Number(el.dataset.idx);
+    if (idx < tmStack.length - 1) {
+      el.onclick = () => { tmStack = tmStack.slice(0, idx + 1); renderTreemap(); };
+    }
+  });
+
+  const box = document.getElementById("treemap");
+  const W = box.clientWidth || 600, H = box.clientHeight || 320;
+  const kids = (node.children || []).filter(c => c.size_bytes > 0).slice(0, 18);
+  if (!kids.length) {
+    box.innerHTML = `<div style="padding:16px;color:var(--muted);">No larger sub-directories cached at this depth.</div>`;
+    return;
+  }
+  const total = kids.reduce((s, c) => s + c.size_bytes, 0);
+  // Simple binary-partition treemap layout
+  const rects = [];
+  function layout(items, x, y, w, h) {
+    if (!items.length) return;
+    if (items.length === 1) { rects.push({ item: items[0], x, y, w, h }); return; }
+    const sum = items.reduce((s, c) => s + c.size_bytes, 0);
+    let acc = 0, split = 1;
+    for (let i = 0; i < items.length - 1; i++) {
+      acc += items[i].size_bytes;
+      split = i + 1;
+      if (acc >= sum * 0.45) break;
+    }
+    const left = items.slice(0, split), right = items.slice(split);
+    const ratio = left.reduce((s, c) => s + c.size_bytes, 0) / sum;
+    if (w >= h) {
+      const lw = w * ratio;
+      layout(left, x, y, lw, h);
+      layout(right, x + lw, y, w - lw, h);
+    } else {
+      const lh = h * ratio;
+      layout(left, x, y, w, lh);
+      layout(right, x, y + lh, w, h - lh);
+    }
+  }
+  layout(kids, 0, 0, W, H);
+
+  box.innerHTML = "";
+  rects.forEach((r, idx) => {
+    if (r.w < 4 || r.h < 4) return;
+    const div = document.createElement("div");
+    div.className = "tm-node";
+    div.style.left = r.x + "px";
+    div.style.top = r.y + "px";
+    div.style.width = r.w + "px";
+    div.style.height = r.h + "px";
+    div.style.background = COLORS[idx % COLORS.length];
+    div.title = `${r.item.path} (${fmtBytes(r.item.size_bytes)})`;
+    if (r.w > 48 && r.h > 26) {
+      div.innerHTML = `<div class="tm-name">${esc(r.item.name)}</div><div class="tm-sz">${fmtBytes(r.item.size_bytes)}</div>`;
+    }
+    if (r.item.children && r.item.children.length) {
+      div.onclick = () => { tmStack.push(r.item); renderTreemap(); };
+    }
+    box.appendChild(div);
+  });
+}
+
+function renderItems() {
+  if (!dashData || !dashData.latest) return;
+  const q = document.getElementById("search-q").value.trim().toLowerCase();
+  const cat = document.getElementById("search-cat").value;
+  const typ = document.getElementById("search-type").value;
+  const rows = dashData.latest.largest_items.filter(it => {
+    if (q && !it.path.toLowerCase().includes(q)) return false;
+    if (cat && it.category !== cat) return false;
+    if (typ && it.type !== typ) return false;
+    return true;
+  }).slice(0, 100);
+
+  document.getElementById("items-body").innerHTML = rows.map(it => `
+    <tr>
+      <td class="mono">${fmtBytes(it.size_bytes)}</td>
+      <td>${esc(it.type)}</td>
+      <td>${esc(it.category)}</td>
+      <td class="path">${esc(it.path)}</td>
+    </tr>`).join("");
+}
+
+function renderHistory(history, maxH) {
+  document.getElementById("hist-count").textContent = `${history.length} / ${maxH} scans`;
+  const svg = document.getElementById("history-chart");
+  if (history.length < 1) { svg.innerHTML = ""; return; }
+  const W = 600, H = 170, pad = 20;
+  const vals = history.map(h => h.df_used);
+  const minV = Math.min(...vals) * 0.98, maxV = Math.max(...vals, history[0].df_total * 0.01) * 1.01;
+  const span = Math.max(maxV - minV, 1);
+  const pts = history.map((h, i) => {
+    const x = history.length === 1 ? W / 2 : pad + (i / (history.length - 1)) * (W - pad * 2);
+    const y = H - pad - ((h.df_used - minV) / span) * (H - pad * 2);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  svg.innerHTML = `
+    <polyline fill="none" stroke="#38bdf8" stroke-width="2.5" points="${pts.join(" ")}" />
+    ${pts.map((p, i) => {
+      const [x, y] = p.split(",");
+      return `<circle cx="${x}" cy="${y}" r="3.5" fill="#38bdf8"><title>${new Date(history[i].scanned_at).toLocaleString()}: ${fmtBytes(history[i].df_used)}</title></circle>`;
+    }).join("")}`;
+
+  const selA = document.getElementById("cmp-a"), selB = document.getElementById("cmp-b");
+  const opts = history.map(h => `<option value="${h.id}">#${h.id} (${new Date(h.scanned_at).toLocaleString()})</option>`).join("");
+  selA.innerHTML = opts; selB.innerHTML = opts;
+  if (history.length >= 2) {
+    selA.value = history[history.length - 2].id;
+    selB.value = history[history.length - 1].id;
+  }
+}
+
+document.getElementById("cmp-btn").onclick = async () => {
+  const a = document.getElementById("cmp-a").value;
+  const b = document.getElementById("cmp-b").value;
+  if (!a || !b) return;
+  const res = await fetch(`/api/compare?a=${a}&b=${b}`);
+  if (!res.ok) return;
+  const d = await res.json();
+  const top = (d.changes || []).slice(0, 8).map(c =>
+    `<div><span class="mono">${c.delta_bytes > 0 ? "+" : ""}${fmtBytes(c.delta_bytes)}</span> — <code>${esc(c.path)}</code></div>`
+  ).join("") || "<div>No tracked item size changes between these scans.</div>";
+  document.getElementById("cmp-result").innerHTML =
+    `<div style="margin-bottom:6px;"><strong>df Used Delta:</strong> <span class="mono">${d.df_used_delta > 0 ? "+" : ""}${fmtBytes(d.df_used_delta)}</span></div>` + top;
+};
+
+document.getElementById("search-q").oninput = renderItems;
+document.getElementById("search-cat").onchange = renderItems;
+document.getElementById("search-type").onchange = renderItems;
+
+document.getElementById("scan-btn").onclick = async () => {
+  const res = await fetch("/api/scan", { method: "POST" });
+  const d = await res.json();
+  if (d.started || d.reason) startPolling();
+};
+
+function startPolling() {
+  if (pollTimer) return;
+  document.getElementById("scan-btn").disabled = true;
+  document.getElementById("progress-wrap").classList.add("active");
+  pollTimer = setInterval(async () => {
+    const res = await fetch("/api/scan/status");
+    const st = await res.json();
+    document.getElementById("progress-bar").style.width = st.progress + "%";
+    document.getElementById("progress-pct").textContent = st.progress + "%";
+    document.getElementById("progress-msg").textContent = st.message;
+    if (!st.running) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+      document.getElementById("scan-btn").disabled = false;
+      setTimeout(() => document.getElementById("progress-wrap").classList.remove("active"), 1200);
+      await loadDashboard();
+    }
+  }, 500);
+}
+
+window.addEventListener("resize", () => { if (tmStack.length) renderTreemap(); });
+loadDashboard();
+</script>
+</body>
+</html>

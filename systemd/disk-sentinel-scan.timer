@@ -1,0 +1,9 @@
+[Unit]
+Description=Run Disk Sentinel Storage Scan Every 6 Hours
+
+[Timer]
+OnCalendar=*-*-* 00/6:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

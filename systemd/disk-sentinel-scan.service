@@ -1,0 +1,9 @@
+[Unit]
+Description=Disk Sentinel Scheduled Storage Scan
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/arch/project/disk-sentinel
+ExecStart=/opt/miniconda3/bin/python /home/arch/project/disk-sentinel/scan_cli.py
+Nice=19
+IOSchedulingClass=idle
